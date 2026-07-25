@@ -2258,6 +2258,21 @@ public final class JnoteApplication extends Application {
             }
         }
 
+        public void refocusEditor() {
+            Platform.runLater(() -> {
+                if (webView == null || webEngine == null) {
+                    return;
+                }
+                webView.requestFocus();
+                try {
+                    webEngine.executeScript(
+                            "window.jnoteRestoreEditorFocus && window.jnoteRestoreEditorFocus()");
+                } catch (RuntimeException ignored) {
+                    // The editor may be reloading while the deferred focus request runs.
+                }
+            });
+        }
+
         public void setHeadingCollapsed(String headingKey, boolean collapsed) {
             OpenDocument document = activeDocument;
             if (document == null || document.format() != NoteFormat.MARKDOWN

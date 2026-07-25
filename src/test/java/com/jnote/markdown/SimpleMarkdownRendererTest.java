@@ -47,7 +47,7 @@ class SimpleMarkdownRendererTest {
 
         assertTrue(html.contains("class=\"heading-one"));
         assertTrue(html.contains("class=\"heading-two"));
-        assertTrue(html.contains("class=\"todo-list"));
+        assertTrue(html.contains("class=\"todo-item"));
         assertTrue(html.contains("<a href=\"https://example.com\">"));
         assertTrue(html.contains("class=\"inline-image"));
         assertTrue(html.contains("data-lang=\"sql\""));
@@ -81,7 +81,7 @@ class SimpleMarkdownRendererTest {
         assertTrue(html.contains("function handleDeletion"));
         assertTrue(html.contains("function handleEnter"));
         assertTrue(html.contains("function exposeHeading"));
-        assertTrue(html.contains("function exposeListItem"));
+        assertTrue(html.contains("function exposeTodoItem"));
         assertTrue(html.contains("function exposeCode"));
         assertTrue(html.contains("function normalizedKey"));
         assertTrue(html.contains("deleteContentBackward"));
@@ -102,7 +102,7 @@ class SimpleMarkdownRendererTest {
         String html = render("第一行\n\n第二行\n");
 
         assertEquals(4, occurrences(html, "<p class=\"body-copy md-block"));
-        assertTrue(html.contains("<p class=\"body-copy md-block\"><br></p>"));
+        assertTrue(html.contains("<p class=\"body-copy md-block\" contenteditable=\"true\"><br></p>"));
     }
 
     @Test
@@ -112,7 +112,8 @@ class SimpleMarkdownRendererTest {
         assertTrue(html.contains("data-marker=\"# \""));
         assertTrue(html.contains("data-marker=\"- \""));
         assertTrue(html.contains("data-marker=\"```java\""));
-        assertTrue(html.contains("class=\"page markdown-editor\" contenteditable=\"true\""));
+        assertTrue(html.contains("class=\"page markdown-editor\" contenteditable=\"false\""));
+        assertTrue(html.contains("body-copy md-block in-section section-teal\" contenteditable=\"true\""));
     }
 
     @Test
@@ -120,7 +121,7 @@ class SimpleMarkdownRendererTest {
         String html = render("# \n- ");
 
         assertTrue(html.contains("class=\"heading-one"));
-        assertTrue(html.contains("class=\"todo-list"));
+        assertTrue(html.contains("class=\"todo-item"));
         assertTrue(html.contains("data-marker=\"# \""));
         assertTrue(html.contains("data-marker=\"- \""));
     }
@@ -184,13 +185,70 @@ class SimpleMarkdownRendererTest {
     }
 
     @Test
+    void pastesClipboardTextWithoutCarryingRichTextBackgroundStyles() {
+        String html = render("# 标题\n正文");
+
+        assertTrue(html.contains("function pasteTextFromEvent(event)"));
+        assertTrue(html.contains("clipboard.getData('text/plain')"));
+        assertTrue(html.contains("event.preventDefault();"));
+        assertTrue(html.contains("setPlain(unit, text.substring(0, start) + pastedText + text.substring(end))"));
+        assertTrue(html.contains("if (pasteTextFromEvent(event))"));
+    }
+
+    @Test
+    void placesTheCaretBeforeAnEmptyBlockPlaceholder() {
+        String html = render("");
+
+        assertTrue(html.contains("range.setStart(unit, Array.prototype.indexOf.call(unit.childNodes, placeholder))"));
+        assertFalse(html.contains("function prepareEmptyUnitForInput(unit)"));
+    }
+
+    @Test
+    void keepsTheSameEditingNodeWhenTurningAParagraphIntoAListItem() {
+        String html = render("");
+
+        assertTrue(html.contains("const listMatch = text.match(/^-\\s+([\\s\\S]*)$/)"));
+        assertTrue(html.contains("paragraph.classList.add('todo-item')"));
+        assertTrue(html.contains("setPlain(paragraph, itemText)"));
+        assertTrue(html.contains("const previous = createTodoItem(parts.before)"));
+        assertTrue(html.contains("unit.insertAdjacentElement('beforebegin', previous)"));
+        assertTrue(html.contains("setPlain(unit, parts.before + ' ')"));
+        assertTrue(html.contains("else if (unit.classList.contains('body-copy')) scheduleNormalize(false)"));
+    }
+
+    @Test
+    void onlySuppressesTheMatchingBeforeInputEvent() {
+        String html = render("");
+
+        assertTrue(html.contains("function keyForBeforeInput(event)"));
+        assertTrue(html.contains("function suppressMatchingBeforeInput(key)"));
+        assertTrue(html.contains("if (keyForBeforeInput(event) !== expected) return false"));
+        assertTrue(html.contains("if (consumeSuppressedBeforeInput(event)) return"));
+        assertFalse(html.contains("let suppressBeforeInput = false"));
+        assertFalse(html.contains("if (suppressBeforeInput)"));
+    }
+
+    @Test
+    void serializesUnexpectedTopLevelContentInsteadOfDroppingIt() {
+        String html = render("");
+
+        assertTrue(html.contains("Array.from(editor.childNodes)"));
+        assertTrue(html.contains("if (block.nodeType === Node.TEXT_NODE)"));
+        assertTrue(html.contains("const escapedText = plain(block)"));
+        assertTrue(html.contains("if (escapedText.trim() || block.querySelector('br')) lines.push(escapedText)"));
+    }
+
+    @Test
     void smoothsMouseWheelScrollingWithAnimationFrames() {
         String html = render("# 标题\n" + "正文\n".repeat(100));
 
         assertTrue(html.contains("function installSmoothWheelScrolling()"));
-        assertTrue(html.contains("window.requestAnimationFrame(animate)"));
+        assertTrue(html.contains("function scheduleAnimation()"));
+        assertTrue(html.contains("animationFrame = window.requestAnimationFrame(animate)"));
+        assertTrue(html.contains("fallbackTimer = window.setTimeout(function ()"));
+        assertTrue(html.contains("if (scheduleAnimation()) event.preventDefault()"));
+        assertTrue(html.contains("window.addEventListener('blur', cancelAnimation)"));
         assertTrue(html.contains("{ passive: false, capture: true }"));
-        assertTrue(html.contains("event.preventDefault()"));
     }
 
     @Test

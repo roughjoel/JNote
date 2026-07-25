@@ -113,7 +113,7 @@ public final class SimpleMarkdownRenderer {
         }
         flushBullets(context, bullets);
 
-        return "<main class=\"page markdown-editor\" contenteditable=\"true\" spellcheck=\"false\" data-base-uri=\""
+        return "<main class=\"page markdown-editor\" contenteditable=\"false\" spellcheck=\"false\" data-base-uri=\""
                 + HtmlEscaper.escape(markdownBaseUri(document))
                 + "\" data-image-directory=\""
                 + HtmlEscaper.escape(document.imageDirectoryName())
@@ -200,6 +200,7 @@ public final class SimpleMarkdownRenderer {
             }
             html.append('<').append(tag)
                     .append(" class=\"").append(cssClass).append(" md-block\"")
+                    .append(" contenteditable=\"true\"")
                     .append(" data-marker=\"").append(HtmlEscaper.escape(marker)).append("\"")
                     .append(" data-fold-key=\"").append(HtmlEscaper.escape(headingKey)).append("\"")
                     .append(collapsedHeadings.contains(headingKey) ? " data-folded=\"true\"" : "")
@@ -227,7 +228,7 @@ public final class SimpleMarkdownRenderer {
         void appendParagraph(String text) {
             html.append("<p class=\"body-copy md-block")
                     .append(sectionClasses())
-                    .append("\">");
+                    .append("\" contenteditable=\"true\">");
             if (text == null || text.isEmpty()) {
                 html.append("<br>");
             } else {
@@ -237,15 +238,17 @@ public final class SimpleMarkdownRenderer {
         }
 
         void appendBullets(List<String> bullets) {
-            html.append("<ul class=\"todo-list md-block")
-                    .append(sectionClasses())
-                    .append("\">");
             for (String bullet : bullets) {
-                html.append("<li data-marker=\"- \">")
-                        .append(paragraphWithLinks(bullet))
-                        .append("</li>");
+                html.append("<p class=\"todo-item md-block")
+                        .append(sectionClasses())
+                        .append("\" contenteditable=\"true\" data-marker=\"- \">");
+                if (bullet == null || bullet.isEmpty()) {
+                    html.append("<br>");
+                } else {
+                    html.append(paragraphWithLinks(bullet));
+                }
+                html.append("</p>");
             }
-            html.append("</ul>");
         }
 
         void appendCode(String sourceLanguage, String code) {

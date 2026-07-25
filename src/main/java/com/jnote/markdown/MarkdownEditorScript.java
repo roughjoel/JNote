@@ -9,10 +9,13 @@ final class MarkdownEditorScript {
                 (function () {
                   const editor = document.querySelector('.markdown-editor');
                   const plainEditor = document.querySelector('.plain-editor');
-                  const unitSelector = '.body-copy, .heading-one, .heading-two, .todo-list li, .code-block pre';
+                  const unitSelector = '.body-copy, .heading-one, .heading-two, .todo-item, .code-block pre';
                   let normalizePending = false;
                   let forceLinkRefresh = false;
-                  let suppressBeforeInput = false;
+                  let suppressedBeforeInputKey = null;
+                  let suppressedBeforeInputVersion = 0;
+                  let pendingRefocusUnit = null;
+                  let pendingRefocusOffset = 0;
 
                   window.jnoteUserChanged = false;
                   function markDirty() {
@@ -74,6 +77,7 @@ final class MarkdownEditorScript {
                     if (!scrollingElement) return;
                     let target = scrollingElement.scrollTop;
                     let animationFrame = 0;
+                    let fallbackTimer = 0;
                     let lastFrameTime = 0;
 
                     function clampScroll(value) {
@@ -82,11 +86,13 @@ final class MarkdownEditorScript {
                     }
 
                     function animate(timestamp) {
+                      if (fallbackTimer) window.clearTimeout(fallbackTimer);
+                      animationFrame = 0;
+                      fallbackTimer = 0;
                       const current = scrollingElement.scrollTop;
                       const distance = target - current;
                       if (Math.abs(distance) < 0.4) {
                         scrollingElement.scrollTop = target;
-                        animationFrame = 0;
                         lastFrameTime = 0;
                         return;
                       }
@@ -94,12 +100,41 @@ final class MarkdownEditorScript {
                       lastFrameTime = timestamp;
                       const progress = 1 - Math.exp(-elapsed / 70);
                       scrollingElement.scrollTop = current + distance * progress;
-                      animationFrame = window.requestAnimationFrame(animate);
+                      if (!scheduleAnimation()) {
+                        target = scrollingElement.scrollTop;
+                        lastFrameTime = 0;
+                      }
+                    }
+
+                    function clearPendingAnimation() {
+                      if (animationFrame) window.cancelAnimationFrame(animationFrame);
+                      if (fallbackTimer) window.clearTimeout(fallbackTimer);
+                      animationFrame = 0;
+                      fallbackTimer = 0;
+                    }
+
+                    function scheduleAnimation() {
+                      if (animationFrame || fallbackTimer) return true;
+                      try {
+                        animationFrame = window.requestAnimationFrame(animate);
+                        fallbackTimer = window.setTimeout(function () {
+                          if (animationFrame) window.cancelAnimationFrame(animationFrame);
+                          animationFrame = 0;
+                          fallbackTimer = 0;
+                          const now = window.performance && window.performance.now
+                            ? window.performance.now()
+                            : Date.now();
+                          animate(now);
+                        }, 120);
+                        return true;
+                      } catch (error) {
+                        clearPendingAnimation();
+                        return false;
+                      }
                     }
 
                     function cancelAnimation() {
-                      if (animationFrame) window.cancelAnimationFrame(animationFrame);
-                      animationFrame = 0;
+                      clearPendingAnimation();
                       lastFrameTime = 0;
                       target = scrollingElement.scrollTop;
                     }
@@ -113,14 +148,18 @@ final class MarkdownEditorScript {
                       else if (event.deltaMode === 2) delta *= scrollingElement.clientHeight * 0.9;
                       delta = Math.max(-220, Math.min(220, delta * 1.16));
                       const current = scrollingElement.scrollTop;
-                      if (!animationFrame) target = current;
+                      if (!animationFrame && !fallbackTimer) target = current;
                       const maximumLead = Math.max(360, scrollingElement.clientHeight * 1.35);
                       target = clampScroll(Math.max(current - maximumLead, Math.min(current + maximumLead, target + delta)));
                       if (Math.abs(target - current) < 0.4) return;
-                      event.preventDefault();
-                      if (!animationFrame) animationFrame = window.requestAnimationFrame(animate);
+                      if (scheduleAnimation()) event.preventDefault();
+                      else target = current;
                     }, { passive: false, capture: true });
                     document.addEventListener('mousedown', cancelAnimation, true);
+                    window.addEventListener('blur', cancelAnimation);
+                    document.addEventListener('visibilitychange', function () {
+                      if (document.hidden) cancelAnimation();
+                    });
                     document.addEventListener('keydown', function (event) {
                       if (['PageUp', 'PageDown', 'Home', 'End', 'ArrowUp', 'ArrowDown'].includes(event.key)) {
                         cancelAnimation();
@@ -153,23 +192,17 @@ final class MarkdownEditorScript {
                     const block = element.closest ? element.closest('.md-block') : null;
                     if (!block) return null;
                     if (block.classList.contains('code-block')) return block.querySelector('pre');
-                    if (block.classList.contains('todo-list')) {
-                      const items = block.querySelectorAll('li');
-                      return items.length ? items[Math.min(current.anchorOffset, items.length - 1)] : null;
-                    }
                     return block.matches(unitSelector) ? block : null;
                   }
 
                   function blockOf(unit) {
                     if (!unit) return null;
-                    if (unit.matches('.todo-list li')) return unit.closest('.todo-list');
                     if (unit.matches('.code-block pre')) return unit.closest('.code-block');
                     return unit.closest('.md-block');
                   }
 
                   function focusHost(unit) {
-                    if (unit && unit.matches('.code-block pre')) unit.focus();
-                    else if (editor) editor.focus();
+                    if (unit && unit.focus) unit.focus();
                   }
 
                   function caretOffset(unit) {
@@ -197,6 +230,20 @@ final class MarkdownEditorScript {
                       current.addRange(range);
                       return;
                     }
+                    if (total === 0) {
+                      const placeholder = Array.from(unit.childNodes).find(function (node) {
+                        return node.nodeType === Node.ELEMENT_NODE && node.matches('br');
+                      });
+                      if (placeholder) {
+                        const range = document.createRange();
+                        range.setStart(unit, Array.prototype.indexOf.call(unit.childNodes, placeholder));
+                        range.collapse(true);
+                        const current = selection();
+                        current.removeAllRanges();
+                        current.addRange(range);
+                        return;
+                      }
+                    }
                     const walker = document.createTreeWalker(unit, NodeFilter.SHOW_TEXT);
                     let node = walker.nextNode();
                     while (node) {
@@ -222,6 +269,25 @@ final class MarkdownEditorScript {
 
                   function setCaretStart(unit) { setCaretOffset(unit, 0); }
                   function setCaretEnd(unit) { setCaretOffset(unit, plain(unit).length); }
+                  function restorePendingEditorFocus() {
+                    const unit = pendingRefocusUnit;
+                    const offset = pendingRefocusOffset;
+                    pendingRefocusUnit = null;
+                    pendingRefocusOffset = 0;
+                    if (!unit || !unit.isConnected) return;
+                    setCaretOffset(unit, offset);
+                  }
+                  function requestEditorRefocus(unit, offset) {
+                    if (!unit) return;
+                    pendingRefocusUnit = unit;
+                    pendingRefocusOffset = offset == null ? plain(unit).length : offset;
+                    if (window.javaBridge && window.javaBridge.refocusEditor) {
+                      window.javaBridge.refocusEditor();
+                    } else {
+                      window.setTimeout(restorePendingEditorFocus, 0);
+                    }
+                  }
+                  window.jnoteRestoreEditorFocus = restorePendingEditorFocus;
                   function atStart(unit) {
                     const offset = caretOffset(unit);
                     return offset === 0 || (offset === null && !plain(unit));
@@ -240,6 +306,7 @@ final class MarkdownEditorScript {
                   function createParagraph(text, sourceExposed) {
                     const paragraph = document.createElement('p');
                     paragraph.className = 'body-copy md-block' + (sourceExposed ? ' source-exposed' : '');
+                    paragraph.setAttribute('contenteditable', 'true');
                     if (sourceExposed) paragraph.setAttribute('data-source-exposed', 'true');
                     setPlain(paragraph, text || '');
                     return paragraph;
@@ -248,19 +315,16 @@ final class MarkdownEditorScript {
                   function createHeading(level, title) {
                     const heading = document.createElement(level === 1 ? 'h1' : 'h2');
                     heading.className = (level === 1 ? 'heading-one' : 'heading-two') + ' md-block';
+                    heading.setAttribute('contenteditable', 'true');
                     heading.setAttribute('data-marker', level === 1 ? '# ' : '## ');
                     setPlain(heading, title || '');
                     return heading;
                   }
 
-                  function createList() {
-                    const list = document.createElement('ul');
-                    list.className = 'todo-list md-block';
-                    return list;
-                  }
-
-                  function createListItem(text) {
-                    const item = document.createElement('li');
+                  function createTodoItem(text) {
+                    const item = document.createElement('p');
+                    item.className = 'todo-item md-block';
+                    item.setAttribute('contenteditable', 'true');
                     item.setAttribute('data-marker', '- ');
                     setPlain(item, text || '');
                     refreshLinks(item, false);
@@ -537,7 +601,11 @@ final class MarkdownEditorScript {
                     replacements.forEach(function (replacement) { block.parentNode.insertBefore(replacement, block); });
                     block.remove();
                     refreshSections();
-                    if (focusUnit) setCaretOffset(focusUnit, offset == null ? plain(focusUnit).length : offset);
+                    if (focusUnit) {
+                      const focusOffset = offset == null ? plain(focusUnit).length : offset;
+                      setCaretOffset(focusUnit, focusOffset);
+                      requestEditorRefocus(focusUnit, focusOffset);
+                    }
                     return true;
                   }
 
@@ -619,10 +687,17 @@ final class MarkdownEditorScript {
                     }
                     const listMatch = text.match(/^-\\s+([\\s\\S]*)$/);
                     if (listMatch) {
-                      const list = createList();
-                      const item = createListItem(listMatch[1].replace(/\\n+$/g, ''));
-                      list.appendChild(item);
-                      return replaceBlock(paragraph, [list], item, plain(item).length);
+                      const matchedText = listMatch[1];
+                      const itemText = matchedText.replace(/\\n+$/g, '');
+                      paragraph.classList.remove('body-copy', 'source-exposed');
+                      paragraph.classList.add('todo-item');
+                      paragraph.removeAttribute('data-source-exposed');
+                      paragraph.setAttribute('data-marker', '- ');
+                      setPlain(paragraph, itemText);
+                      refreshLinks(paragraph, false);
+                      refreshSections();
+                      setCaretEnd(paragraph);
+                      return true;
                     }
                     const image = imageMatch(text);
                     if (image) {
@@ -660,28 +735,6 @@ final class MarkdownEditorScript {
                     return units.length ? units[units.length - 1] : null;
                   }
 
-                  function splitListItem(item, paragraph) {
-                    const list = item.closest('.todo-list');
-                    if (!list) return false;
-                    const hasPrevious = !!item.previousElementSibling;
-                    const trailing = createList();
-                    let sibling = item.nextElementSibling;
-                    while (sibling) {
-                      const next = sibling.nextElementSibling;
-                      trailing.appendChild(sibling);
-                      sibling = next;
-                    }
-                    item.remove();
-                    if (hasPrevious) list.insertAdjacentElement('afterend', paragraph);
-                    else {
-                      list.insertAdjacentElement('beforebegin', paragraph);
-                      list.remove();
-                    }
-                    if (trailing.querySelector('li')) paragraph.insertAdjacentElement('afterend', trailing);
-                    refreshSections();
-                    return true;
-                  }
-
                   function exposeHeading(heading, key) {
                     const marker = heading.getAttribute('data-marker') || '';
                     const shownMarker = key === 'Backspace' ? marker.replace(/\\s+$/g, '') : marker;
@@ -689,13 +742,17 @@ final class MarkdownEditorScript {
                     const paragraph = createParagraph(source, true);
                     return replaceBlock(heading, [paragraph], paragraph, key === 'Backspace' ? shownMarker.length : source.length);
                   }
-                  function exposeListItem(item, key) {
+                  function exposeTodoItem(item, key) {
                     const marker = item.getAttribute('data-marker') || '- ';
                     const shownMarker = key === 'Backspace' ? marker.replace(/\\s+$/g, '') : marker;
                     const source = shownMarker + plain(item);
-                    const paragraph = createParagraph(source, true);
-                    if (!splitListItem(item, paragraph)) return false;
-                    setCaretOffset(paragraph, key === 'Backspace' ? shownMarker.length : source.length);
+                    item.classList.remove('todo-item');
+                    item.classList.add('body-copy', 'source-exposed');
+                    item.setAttribute('data-source-exposed', 'true');
+                    item.removeAttribute('data-marker');
+                    setPlain(item, source);
+                    refreshSections();
+                    setCaretOffset(item, key === 'Backspace' ? shownMarker.length : source.length);
                     return true;
                   }
                   function exposeCode(pre, key) {
@@ -764,7 +821,7 @@ final class MarkdownEditorScript {
                     if (unit.classList.contains('heading-one') || unit.classList.contains('heading-two')) {
                       return exposeHeading(unit, key);
                     }
-                    if (unit.matches('.todo-list li')) return exposeListItem(unit, key);
+                    if (unit.classList.contains('todo-item')) return exposeTodoItem(unit, key);
                     if (unit.matches('.code-block pre')) return exposeCode(unit, key);
                     return false;
                   }
@@ -807,6 +864,7 @@ final class MarkdownEditorScript {
                       unit.insertAdjacentElement('afterend', next);
                       refreshSections();
                       setCaretStart(next);
+                      requestEditorRefocus(next, 0);
                       return true;
                     }
                     if (unit.classList.contains('heading-one') || unit.classList.contains('heading-two')) {
@@ -814,19 +872,25 @@ final class MarkdownEditorScript {
                       unit.insertAdjacentElement('afterend', next);
                       refreshSections();
                       setCaretStart(next);
+                      requestEditorRefocus(next, 0);
                       return true;
                     }
-                    if (unit.matches('.todo-list li')) {
-                      if (plain(unit).trim()) {
-                        const next = createListItem('');
-                        unit.insertAdjacentElement('afterend', next);
-                        setCaretStart(next);
-                      } else {
-                        const paragraph = createParagraph('', false);
-                        splitListItem(unit, paragraph);
-                        setCaretStart(paragraph);
+                    if (unit.classList.contains('todo-item')) {
+                      const parts = textAroundCaret(unit);
+                      if (!plain(unit).trim()) {
+                        unit.classList.remove('todo-item');
+                        unit.classList.add('body-copy');
+                        unit.removeAttribute('data-marker');
+                        setPlain(unit, '');
+                        refreshSections();
+                        setCaretStart(unit);
+                        return true;
                       }
+                      const previous = createTodoItem(parts.before);
+                      unit.insertAdjacentElement('beforebegin', previous);
+                      setPlain(unit, parts.after);
                       refreshSections();
+                      setCaretStart(unit);
                       return true;
                     }
                     if (unit.matches('.code-block pre')) {
@@ -848,6 +912,36 @@ final class MarkdownEditorScript {
                     if (key === 'Enter' || key === 'Return' || code === 13) return 'Enter';
                     if (key === ' ' || key === 'Space' || key === 'Spacebar' || code === 32) return 'Space';
                     return key;
+                  }
+
+                  function keyForBeforeInput(event) {
+                    const inputType = event.inputType || '';
+                    if (inputType === 'deleteContentBackward') return 'Backspace';
+                    if (inputType === 'deleteContentForward') return 'Delete';
+                    if (inputType === 'insertParagraph' || inputType === 'insertLineBreak') return 'Enter';
+                    if (inputType === 'insertText'
+                        && (event.data === ' ' || event.data === '\\u00a0' || event.data === '　')) {
+                      return 'Space';
+                    }
+                    return null;
+                  }
+
+                  function suppressMatchingBeforeInput(key) {
+                    suppressedBeforeInputKey = key;
+                    const version = ++suppressedBeforeInputVersion;
+                    window.setTimeout(function () {
+                      if (suppressedBeforeInputVersion === version) suppressedBeforeInputKey = null;
+                    }, 0);
+                  }
+
+                  function consumeSuppressedBeforeInput(event) {
+                    if (!suppressedBeforeInputKey) return false;
+                    const expected = suppressedBeforeInputKey;
+                    suppressedBeforeInputKey = null;
+                    suppressedBeforeInputVersion++;
+                    if (keyForBeforeInput(event) !== expected) return false;
+                    event.preventDefault();
+                    return true;
                   }
 
                   function handleShortcutSpace(unit) {
@@ -883,6 +977,41 @@ final class MarkdownEditorScript {
                     return false;
                   }
 
+                  function offsetWithin(unit, node, offset) {
+                    if (!unit || !node || (!unit.contains(node) && node !== unit)) return null;
+                    const range = document.createRange();
+                    range.selectNodeContents(unit);
+                    try {
+                      range.setEnd(node, offset);
+                    } catch (error) {
+                      return null;
+                    }
+                    return range.toString().length;
+                  }
+
+                  function pasteTextFromEvent(event) {
+                    const clipboard = event.clipboardData;
+                    if (!clipboard || !clipboard.getData) return false;
+                    const pastedText = normalizeText(clipboard.getData('text/plain'));
+                    if (!pastedText) return false;
+                    const unit = currentUnit();
+                    const current = selection();
+                    if (!unit || !current || current.rangeCount === 0) return false;
+                    const range = current.getRangeAt(0);
+                    const start = offsetWithin(unit, range.startContainer, range.startOffset);
+                    const end = offsetWithin(unit, range.endContainer, range.endOffset);
+                    if (start === null || end === null) return false;
+
+                    event.preventDefault();
+                    const text = plain(unit);
+                    setPlain(unit, text.substring(0, start) + pastedText + text.substring(end));
+                    setCaretOffset(unit, start + pastedText.length);
+                    if (unit.classList.contains('body-copy')) normalizeParagraph(unit, true);
+                    else if (unit.matches('.code-block pre')) ensureCodeCaretLine(unit, plain(unit));
+                    else refreshLinks(unit, true);
+                    return true;
+                  }
+
                   if (plainEditor) {
                     plainEditor.addEventListener('input', function () {
                       resizePlainEditor();
@@ -893,10 +1022,7 @@ final class MarkdownEditorScript {
 
                   if (editor) {
                     document.addEventListener('beforeinput', function (event) {
-                      if (suppressBeforeInput) {
-                        event.preventDefault();
-                        return;
-                      }
+                      if (consumeSuppressedBeforeInput(event)) return;
                       const unit = currentUnit();
                       if (!unit) return;
                       if (unit.matches('.code-block pre')) flattenCode(unit);
@@ -945,7 +1071,12 @@ final class MarkdownEditorScript {
 
                     document.addEventListener('compositionend', function () { scheduleNormalize(true); }, true);
                     document.addEventListener('paste', function (event) {
-                      if (!pasteImageFromEvent(event)) scheduleNormalize(true);
+                      if (pasteImageFromEvent(event)) return;
+                      if (pasteTextFromEvent(event)) {
+                        markDirty();
+                        return;
+                      }
+                      scheduleNormalize(true);
                     }, true);
                     document.addEventListener('focusout', function (event) {
                       const target = event.target && event.target.closest ? event.target.closest(unitSelector) : null;
@@ -969,16 +1100,14 @@ final class MarkdownEditorScript {
                       const key = normalizedKey(event);
                       if (key === 'Space' && handleShortcutSpace(unit)) {
                         event.preventDefault();
-                        suppressBeforeInput = true;
-                        window.setTimeout(function () { suppressBeforeInput = false; }, 0);
+                        suppressMatchingBeforeInput(key);
                         markDirty();
                         return;
                       }
                       if (key === 'Backspace' || key === 'Delete') {
                         if (handleDeletion(unit, key)) {
                           event.preventDefault();
-                          suppressBeforeInput = true;
-                          window.setTimeout(function () { suppressBeforeInput = false; }, 0);
+                          suppressMatchingBeforeInput(key);
                           markDirty();
                         }
                         return;
@@ -986,8 +1115,7 @@ final class MarkdownEditorScript {
                       if (key === 'Enter') {
                         if (handleEnter(unit)) {
                           event.preventDefault();
-                          suppressBeforeInput = true;
-                          window.setTimeout(function () { suppressBeforeInput = false; }, 0);
+                          suppressMatchingBeforeInput(key);
                           markDirty();
                         }
                       }
@@ -1057,21 +1185,28 @@ final class MarkdownEditorScript {
                     }
                     if (!editor) return '';
                     const lines = [];
-                    Array.from(editor.children).forEach(function (block) {
+                    Array.from(editor.childNodes).forEach(function (block) {
+                      if (block.nodeType === Node.TEXT_NODE) {
+                        const escapedText = normalizeText(block.textContent || '');
+                        if (escapedText.trim()) lines.push(escapedText);
+                        return;
+                      }
+                      if (block.nodeType !== Node.ELEMENT_NODE) return;
                       if (block.classList.contains('body-copy')) {
                         lines.push(plain(block));
                       } else if (block.classList.contains('heading-one') || block.classList.contains('heading-two')) {
                         lines.push((block.getAttribute('data-marker') || (block.classList.contains('heading-one') ? '# ' : '## ')) + plain(block));
-                      } else if (block.classList.contains('todo-list')) {
-                        block.querySelectorAll('li').forEach(function (item) {
-                          lines.push((item.getAttribute('data-marker') || '- ') + plain(item));
-                        });
+                      } else if (block.classList.contains('todo-item')) {
+                        lines.push((block.getAttribute('data-marker') || '- ') + plain(block));
                       } else if (block.classList.contains('code-block')) {
                         lines.push(block.getAttribute('data-marker') || '```');
                         lines.push(plain(block.querySelector('pre')));
                         lines.push('```');
                       } else if (block.classList.contains('inline-image')) {
                         lines.push(block.getAttribute('data-markdown') || '');
+                      } else {
+                        const escapedText = plain(block);
+                        if (escapedText.trim() || block.querySelector('br')) lines.push(escapedText);
                       }
                     });
                     return lines.join('\\n');

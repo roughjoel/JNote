@@ -55,7 +55,7 @@ final class MarkdownEditorAssets {
                 }
                 .file-banner strong { color: var(--ink); font-size: 18px; }
                 .file-banner span { color: var(--muted); font-size: 12px; font-weight: 800; }
-                .heading-one, .heading-two, .body-copy, .todo-list li, .code-content, .plain-editor {
+                .heading-one, .heading-two, .body-copy, .todo-item, .code-content, .plain-editor {
                   outline: none;
                   caret-color: var(--ink);
                 }
@@ -140,34 +140,28 @@ final class MarkdownEditorAssets {
                   white-space: pre-wrap;
                 }
                 .body-copy.in-section { margin-bottom: 0; padding: 4px 14px; }
-                .body-copy a, .todo-list a {
+                .body-copy a, .todo-item a {
                   color: var(--indigo);
                   font-weight: 800;
                   text-decoration: none;
                   border-bottom: 1px solid rgba(64, 88, 185, 0.35);
                 }
-                .todo-list {
-                  display: grid;
-                  gap: 7px;
-                  margin: 8px 0 12px;
-                  padding: 0;
-                  list-style: none;
-                }
-                .todo-list.in-section { margin: 0; padding: 8px 14px; }
-                .todo-list li {
+                .todo-item {
                   position: relative;
                   display: block;
                   min-height: 1.6em;
-                  padding-left: 27px;
+                  margin: 0;
+                  padding: 4px 14px 4px 41px;
                   color: #3e4248;
                   font-size: 14px;
                   line-height: 1.6;
+                  white-space: pre-wrap;
                 }
-                .todo-list li::before {
+                .todo-item::before {
                   content: "";
                   position: absolute;
-                  left: 5px;
-                  top: 9px;
+                  left: 19px;
+                  top: 13px;
                   width: 7px;
                   height: 7px;
                   border-radius: 50%;
