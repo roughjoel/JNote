@@ -129,6 +129,102 @@ public class MarkdownEditorRealInputIT {
         assertTrue(state.usesIsolatedEditingHosts(), state.toString());
     }
 
+    @Test
+    void confinesCrossBlockSelectionHighlightToThePage() throws Exception {
+        // Without a selection root on .page, WebKit paints the gaps between
+        // selected blocks at body level: full-viewport bars leaking past the
+        // page border (regression reported after the cross-block selection fix).
+        CompletableFuture<double[]> result = new CompletableFuture<>();
+        Platform.runLater(() -> {
+            Stage stage = new Stage();
+            WebView webView = new WebView();
+            WebEngine engine = webView.getEngine();
+            // Wider than .page's max-width so the page is centered with free
+            // space on both sides, where leaking selection bars become visible.
+            stage.setScene(new Scene(webView, 1200, 520));
+            stage.setOpacity(0.02);
+            stage.setAlwaysOnTop(true);
+            stage.show();
+
+            engine.getLoadWorker().stateProperty().addListener((observable, oldState, newState) -> {
+                if (newState != javafx.concurrent.Worker.State.SUCCEEDED) {
+                    return;
+                }
+                JSObject window = (JSObject) engine.executeScript("window");
+                window.setMember("javaBridge", new TestEditorBridge(webView, engine));
+                Timeline timeline = new Timeline();
+                timeline.getKeyFrames().add(new KeyFrame(Duration.millis(150), event -> {
+                    stage.toFront();
+                    stage.requestFocus();
+                    webView.requestFocus();
+                }));
+                timeline.getKeyFrames().add(new KeyFrame(Duration.millis(400), event -> {
+                    double[] from = unitCenter(engine, "0");
+                    fireMouse(webView, MouseEvent.MOUSE_PRESSED, from[0], from[1], true);
+                }));
+                for (int step = 1; step <= 4; step++) {
+                    int index = step;
+                    timeline.getKeyFrames().add(new KeyFrame(Duration.millis(400 + step * 80L), event -> {
+                        double[] from = unitCenter(engine, "0");
+                        double[] to = unitCenter(engine, "units.length - 2");
+                        double x = from[0] + (to[0] - from[0]) * index / 4 + 40;
+                        double y = from[1] + (to[1] - from[1]) * index / 4;
+                        fireMouse(webView, MouseEvent.MOUSE_DRAGGED, x, y, true);
+                    }));
+                }
+                timeline.getKeyFrames().add(new KeyFrame(Duration.millis(820), event -> {
+                    double[] to = unitCenter(engine, "units.length - 2");
+                    fireMouse(webView, MouseEvent.MOUSE_RELEASED, to[0] + 40, to[1], false);
+                }));
+                timeline.getKeyFrames().add(new KeyFrame(Duration.millis(1400), event -> {
+                    try {
+                        String[] parts = String.valueOf(engine.executeScript(
+                                "(function () {"
+                                        + "const rect = document.querySelector('.page').getBoundingClientRect();"
+                                        + "return rect.left + ',' + rect.right;"
+                                        + "})()")).split(",");
+                        double pageLeft = Double.parseDouble(parts[0]);
+                        double pageRight = Double.parseDouble(parts[1]);
+                        javafx.scene.image.WritableImage image = webView.snapshot(null, null);
+                        double scale = image.getWidth() / Math.max(1, webView.getWidth());
+                        javafx.scene.image.PixelReader reader = image.getPixelReader();
+                        int inside = 0;
+                        int leaked = 0;
+                        for (int y = 0; y < (int) image.getHeight(); y++) {
+                            for (int x = 0; x < (int) image.getWidth(); x++) {
+                                javafx.scene.paint.Color color = reader.getColor(x, y);
+                                boolean selectionBlue = color.getBlue() > 0.75
+                                        && color.getRed() < 0.45
+                                        && color.getGreen() > 0.3 && color.getGreen() < 0.75;
+                                if (!selectionBlue) {
+                                    continue;
+                                }
+                                if (x > (pageRight + 2) * scale || x < (pageLeft - 2) * scale) {
+                                    leaked++;
+                                } else {
+                                    inside++;
+                                }
+                            }
+                        }
+                        result.complete(new double[]{inside, leaked});
+                    } catch (Throwable error) {
+                        result.completeExceptionally(error);
+                    } finally {
+                        stage.close();
+                    }
+                }));
+                timeline.play();
+            });
+
+            engine.loadContent(new SimpleMarkdownRenderer().render(new OpenDocument(
+                    Path.of("D:/Jnote/notes/selection-paint.md"), NoteFormat.MARKDOWN,
+                    "# 后期\n记录软件状态 可投入使用-可优化\n可投入使用-无更多优化，开发暂完结\n- 测试\n- 测试\n- ")));
+        });
+        double[] pixels = result.get(30, TimeUnit.SECONDS);
+        assertTrue(pixels[0] > 0, "expected a visible cross-block selection, painted=" + pixels[0]);
+        assertTrue(pixels[1] == 0, "selection highlight leaked outside the page: " + pixels[1] + " px");
+    }
+
     @FunctionalInterface
     private interface EditorAction {
         void accept(WebView webView, WebEngine engine);

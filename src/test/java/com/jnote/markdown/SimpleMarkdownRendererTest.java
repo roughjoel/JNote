@@ -160,6 +160,16 @@ class SimpleMarkdownRendererTest {
     }
 
     @Test
+    void confinesSelectionGapPaintingToThePage() {
+        String css = MarkdownEditorAssets.css();
+        int pageRule = css.indexOf(".page {");
+        int pageRuleEnd = css.indexOf("}", pageRule);
+
+        assertTrue(pageRule >= 0);
+        assertTrue(css.substring(pageRule, pageRuleEnd).contains("overflow: hidden;"));
+    }
+
+    @Test
     void usesALightCodeBlockTheme() {
         String css = MarkdownEditorAssets.css();
 
