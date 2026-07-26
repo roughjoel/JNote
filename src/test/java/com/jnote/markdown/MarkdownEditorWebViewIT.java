@@ -12,7 +12,6 @@ import javafx.scene.web.WebView;
 import javafx.stage.Stage;
 import javafx.util.Duration;
 import netscape.javascript.JSObject;
-import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
@@ -20,7 +19,6 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -35,20 +33,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * {@code mvn -Dtest=MarkdownEditorWebViewIT test} on a desktop session.</p>
  */
 public class MarkdownEditorWebViewIT {
-    private static final CountDownLatch FX_STARTED = new CountDownLatch(1);
-
     @BeforeAll
     static void startJavaFx() throws InterruptedException {
-        Platform.startup(() -> {
-            Platform.setImplicitExit(false);
-            FX_STARTED.countDown();
-        });
-        assertTrue(FX_STARTED.await(5, TimeUnit.SECONDS), "JavaFX did not start");
-    }
-
-    @AfterAll
-    static void stopJavaFx() {
-        Platform.exit();
+        FxTestBootstrap.ensureStarted();
     }
 
     @Test

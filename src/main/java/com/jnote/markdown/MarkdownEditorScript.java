@@ -177,6 +177,11 @@ final class MarkdownEditorScript {
                     if (!editor) return;
                     let sharedTemporarily = false;
                     let restoreVersion = 0;
+                    const keyboardSelectionKeys = [
+                      'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown',
+                      'Home', 'End', 'PageUp', 'PageDown'
+                    ];
+                    const modifierOnlyCodes = [16, 17, 18, 20, 91, 92, 93, 144, 145, 224];
 
                     function enableFor(unit) {
                       if (!unit || !editor.contains(unit) || sharedTemporarily) return;
@@ -203,6 +208,20 @@ final class MarkdownEditorScript {
                       }, 0);
                     }
 
+                    function restoreBeforeEdit() {
+                      if (!sharedTemporarily) return;
+                      restoreVersion++;
+                      restoreIsolatedHosts();
+                    }
+
+                    function isKeyboardSelectionShortcut(event) {
+                      return !!event.shiftKey && keyboardSelectionKeys.includes(normalizedKey(event));
+                    }
+
+                    function isModifierOnlyKey(event) {
+                      return modifierOnlyCodes.includes(event.keyCode || event.which || 0);
+                    }
+
                     document.addEventListener('mousedown', function (event) {
                       if (event.button !== 0) return;
                       const blocked = event.target.closest && event.target.closest('[contenteditable="false"]');
@@ -212,18 +231,26 @@ final class MarkdownEditorScript {
                     }, true);
                     window.addEventListener('mouseup', deferRestore, true);
                     document.addEventListener('keydown', function (event) {
-                      const key = normalizedKey(event);
-                      if (event.shiftKey && [
-                        'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown',
-                        'Home', 'End', 'PageUp', 'PageDown'
-                      ].includes(key)) {
-                        enableFor(currentUnit());
-                      }
+                      if (isKeyboardSelectionShortcut(event)) enableFor(currentUnit());
                     }, true);
                     document.addEventListener('keyup', function () {
                       if (sharedTemporarily) deferRestore();
                     }, true);
                     window.addEventListener('blur', restoreIsolatedHosts);
+
+                    // Editing must never run against the temporarily shared root:
+                    // WebKit would rewrite the managed per-block model (todo items
+                    // lose their class, IME commits produce font/span wrappers).
+                    // These capture listeners run before every document-level
+                    // handler and before WebKit's default editing action, so the
+                    // isolated hosts are always back in place when text changes.
+                    window.addEventListener('keydown', function (event) {
+                      if (isKeyboardSelectionShortcut(event) || isModifierOnlyKey(event)) return;
+                      restoreBeforeEdit();
+                    }, true);
+                    window.addEventListener('compositionstart', restoreBeforeEdit, true);
+                    window.addEventListener('beforeinput', restoreBeforeEdit, true);
+                    window.addEventListener('textInput', restoreBeforeEdit, true);
                   }
 
                   function currentUnit() {
@@ -964,6 +991,14 @@ final class MarkdownEditorScript {
                     if (key === 'Delete' || code === 46) return 'Delete';
                     if (key === 'Enter' || key === 'Return' || code === 13) return 'Enter';
                     if (key === ' ' || key === 'Space' || key === 'Spacebar' || code === 32) return 'Space';
+                    if (key === 'ArrowLeft' || key === 'Left' || code === 37) return 'ArrowLeft';
+                    if (key === 'ArrowUp' || key === 'Up' || code === 38) return 'ArrowUp';
+                    if (key === 'ArrowRight' || key === 'Right' || code === 39) return 'ArrowRight';
+                    if (key === 'ArrowDown' || key === 'Down' || code === 40) return 'ArrowDown';
+                    if (key === 'PageUp' || code === 33) return 'PageUp';
+                    if (key === 'PageDown' || code === 34) return 'PageDown';
+                    if (key === 'End' || code === 35) return 'End';
+                    if (key === 'Home' || code === 36) return 'Home';
                     return key;
                   }
 
