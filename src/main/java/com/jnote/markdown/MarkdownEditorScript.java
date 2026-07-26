@@ -173,6 +173,59 @@ final class MarkdownEditorScript {
                     return !!current && current.rangeCount > 0 && current.isCollapsed;
                   }
 
+                  function installCrossBlockSelection() {
+                    if (!editor) return;
+                    let sharedTemporarily = false;
+                    let restoreVersion = 0;
+
+                    function enableFor(unit) {
+                      if (!unit || !editor.contains(unit) || sharedTemporarily) return;
+                      sharedTemporarily = true;
+                      restoreVersion++;
+                      editor.setAttribute('contenteditable', 'true');
+                    }
+
+                    function restoreIsolatedHosts() {
+                      if (!sharedTemporarily) return;
+                      sharedTemporarily = false;
+                      const current = selection();
+                      const collapsed = !!current && current.rangeCount > 0 && current.isCollapsed;
+                      const unit = collapsed ? currentUnit() : null;
+                      const offset = unit ? caretOffset(unit) : null;
+                      editor.setAttribute('contenteditable', 'false');
+                      if (unit && offset !== null) setCaretOffset(unit, offset);
+                    }
+
+                    function deferRestore() {
+                      const version = ++restoreVersion;
+                      window.setTimeout(function () {
+                        if (restoreVersion === version) restoreIsolatedHosts();
+                      }, 0);
+                    }
+
+                    document.addEventListener('mousedown', function (event) {
+                      if (event.button !== 0) return;
+                      const blocked = event.target.closest && event.target.closest('[contenteditable="false"]');
+                      if (blocked && blocked !== editor) return;
+                      const unit = event.target.closest && event.target.closest(unitSelector);
+                      enableFor(unit);
+                    }, true);
+                    window.addEventListener('mouseup', deferRestore, true);
+                    document.addEventListener('keydown', function (event) {
+                      const key = normalizedKey(event);
+                      if (event.shiftKey && [
+                        'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown',
+                        'Home', 'End', 'PageUp', 'PageDown'
+                      ].includes(key)) {
+                        enableFor(currentUnit());
+                      }
+                    }, true);
+                    document.addEventListener('keyup', function () {
+                      if (sharedTemporarily) deferRestore();
+                    }, true);
+                    window.addEventListener('blur', restoreIsolatedHosts);
+                  }
+
                   function currentUnit() {
                     const current = selection();
                     if (!current || !current.anchorNode || !editor) return null;
@@ -1213,6 +1266,7 @@ final class MarkdownEditorScript {
                   };
 
                   installSmoothWheelScrolling();
+                  installCrossBlockSelection();
                   window.setTimeout(refreshSections, 0);
                   window.setTimeout(resizePlainEditor, 0);
                   document.querySelectorAll('.inline-image img').forEach(attachImageStatus);

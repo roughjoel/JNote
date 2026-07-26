@@ -258,6 +258,29 @@ public class MarkdownEditorWebViewIT {
     }
 
     @Test
+    void extendsAKeyboardSelectionIntoTheNextMarkdownBlock() throws Exception {
+        EditorState state = runScenario(
+                "第一行\n第二行",
+                List.of(selectIntoNextLine()));
+
+        assertTrue(state.selectionSpansBlocks(), state.toString());
+        assertTrue(state.usesIsolatedEditingHosts(), state.toString());
+    }
+
+    @Test
+    void keepsListShortcutStableAfterMouseCaretPlacement() throws Exception {
+        boolean[] selectionModeEnabled = {false};
+        EditorState state = runScenario(List.of(
+                placeCaretWithMouseSelectionMode(selectionModeEnabled),
+                insertNativeText("-"),
+                dispatchKey(" "),
+                insertNativeText("测试")));
+
+        assertTrue(selectionModeEnabled[0], state.toString());
+        assertListState(state, "测试");
+    }
+
+    @Test
     void turnsTextPrefixedWithMarkerIntoAList() throws Exception {
         EditorState state = runScenario(List.of(
                 insertNativeText("item"),
@@ -370,6 +393,62 @@ public class MarkdownEditorWebViewIT {
                   const selection = window.getSelection();
                   selection.removeAllRanges();
                   selection.addRange(range);
+                })()
+                """);
+    }
+
+    private static EditorAction selectIntoNextLine() {
+        return (robot, engine) -> engine.executeScript("""
+                    (function () {
+                      const paragraph = document.querySelector('.markdown-editor .body-copy');
+                      paragraph.focus();
+                      const range = document.createRange();
+                      range.selectNodeContents(paragraph);
+                      range.collapse(true);
+                      const selection = window.getSelection();
+                      selection.removeAllRanges();
+                      selection.addRange(range);
+                      paragraph.dispatchEvent(new KeyboardEvent('keydown', {
+                        key: 'ArrowDown',
+                        shiftKey: true,
+                        bubbles: true,
+                        cancelable: true
+                      }));
+                      selection.modify('extend', 'forward', 'line');
+                      paragraph.dispatchEvent(new KeyboardEvent('keyup', {
+                        key: 'ArrowDown',
+                        shiftKey: true,
+                        bubbles: true,
+                        cancelable: true
+                      }));
+                    })()
+                    """);
+    }
+
+    private static EditorAction placeCaretWithMouseSelectionMode(boolean[] selectionModeEnabled) {
+        return (robot, engine) -> selectionModeEnabled[0] = (Boolean) engine.executeScript("""
+                (function () {
+                  const editor = document.querySelector('.markdown-editor');
+                  const paragraphs = document.querySelectorAll('.markdown-editor .body-copy');
+                  const paragraph = paragraphs[paragraphs.length - 1];
+                  paragraph.dispatchEvent(new MouseEvent('mousedown', {
+                    button: 0,
+                    bubbles: true,
+                    cancelable: true
+                  }));
+                  const enabled = editor.getAttribute('contenteditable') === 'true';
+                  const range = document.createRange();
+                  range.selectNodeContents(paragraph);
+                  range.collapse(true);
+                  const selection = window.getSelection();
+                  selection.removeAllRanges();
+                  selection.addRange(range);
+                  paragraph.dispatchEvent(new MouseEvent('mouseup', {
+                    button: 0,
+                    bubbles: true,
+                    cancelable: true
+                  }));
+                  return enabled;
                 })()
                 """);
     }
@@ -619,6 +698,20 @@ public class MarkdownEditorWebViewIT {
                   });
                 })()
                 """);
+        boolean selectionSpansBlocks = (Boolean) engine.executeScript("""
+                (function () {
+                  const selection = window.getSelection();
+                  if (!selection || selection.rangeCount === 0 || selection.isCollapsed) return false;
+                  const range = selection.getRangeAt(0);
+                  function blockOf(node) {
+                    const element = node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement;
+                    return element && element.closest ? element.closest('.md-block') : null;
+                  }
+                  const startBlock = blockOf(range.startContainer);
+                  const endBlock = blockOf(range.endContainer);
+                  return !!startBlock && !!endBlock && startBlock !== endBlock;
+                })()
+                """);
         String events = String.valueOf(engine.executeScript("JSON.stringify(window.__editorEvents || [])"));
         return new EditorState(
                 html,
@@ -635,6 +728,7 @@ public class MarkdownEditorWebViewIT {
                 allItemsUseStableParagraphs,
                 usesIsolatedEditingHosts,
                 hasOnlyManagedTopLevelBlocks,
+                selectionSpansBlocks,
                 List.copyOf(trace),
                 events);
     }
@@ -681,6 +775,7 @@ public class MarkdownEditorWebViewIT {
             boolean allItemsUseStableParagraphs,
             boolean usesIsolatedEditingHosts,
             boolean hasOnlyManagedTopLevelBlocks,
+            boolean selectionSpansBlocks,
             List<String> trace,
             String events) {
     }
