@@ -39,6 +39,10 @@ final class MarkdownEditorAssets {
                   border: 1px solid rgba(28, 28, 28, 0.08);
                   border-radius: 8px;
                   outline: none;
+                  /* overflow:hidden 让页面成为 WebKit 的选区绘制根：跨块选择时块间
+                     隙的高亮填充被限制在页面内容盒内，否则由 body 以视口宽度绘制，
+                     选区色条会溢出页面边界。 */
+                  overflow: hidden;
                   background: rgba(255, 255, 255, 0.78);
                   box-shadow: 0 16px 36px rgba(32, 33, 36, 0.08);
                   caret-color: var(--ink);
