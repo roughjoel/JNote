@@ -75,7 +75,9 @@ class SimpleMarkdownRendererTest {
     void keepsMarkdownMarkersInDomAndIncludesNewEditorModel() {
         String html = render("");
 
-        assertTrue(html.contains("data-base-uri=\"file:///D:/Jnote/notes/\""));
+        String expectedBaseUri = Path.of("D:/Jnote/notes/realtime-test.md")
+                .toAbsolutePath().normalize().getParent().toUri().toString();
+        assertTrue(html.contains("data-base-uri=\"" + expectedBaseUri + "\""));
         assertTrue(html.contains("data-image-directory=\"image_realtime-test\""));
         assertTrue(html.contains("function handleParagraphDeletion"));
         assertTrue(html.contains("function handleDeletion"));
@@ -158,6 +160,16 @@ class SimpleMarkdownRendererTest {
     }
 
     @Test
+    void confinesSelectionGapPaintingToThePage() {
+        String css = MarkdownEditorAssets.css();
+        int pageRule = css.indexOf(".page {");
+        int pageRuleEnd = css.indexOf("}", pageRule);
+
+        assertTrue(pageRule >= 0);
+        assertTrue(css.substring(pageRule, pageRuleEnd).contains("overflow: hidden;"));
+    }
+
+    @Test
     void usesALightCodeBlockTheme() {
         String css = MarkdownEditorAssets.css();
 
@@ -226,6 +238,19 @@ class SimpleMarkdownRendererTest {
         assertTrue(html.contains("if (consumeSuppressedBeforeInput(event)) return"));
         assertFalse(html.contains("let suppressBeforeInput = false"));
         assertFalse(html.contains("if (suppressBeforeInput)"));
+    }
+
+    @Test
+    void restoresIsolatedHostsBeforeAnyEditWhileSelectionSharingIsActive() {
+        String html = render("");
+
+        assertTrue(html.contains("function restoreBeforeEdit()"));
+        assertTrue(html.contains("window.addEventListener('compositionstart', restoreBeforeEdit, true)"));
+        assertTrue(html.contains("window.addEventListener('beforeinput', restoreBeforeEdit, true)"));
+        assertTrue(html.contains("window.addEventListener('textInput', restoreBeforeEdit, true)"));
+        assertTrue(html.contains("if (isKeyboardSelectionShortcut(event) || isModifierOnlyKey(event)) return"));
+        assertTrue(html.contains("if (key === 'ArrowDown' || key === 'Down' || code === 40) return 'ArrowDown'"));
+        assertTrue(html.contains("if (key === 'Home' || code === 36) return 'Home'"));
     }
 
     @Test
