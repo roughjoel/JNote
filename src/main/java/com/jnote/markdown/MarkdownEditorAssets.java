@@ -265,6 +265,11 @@ final class MarkdownEditorAssets {
                   margin-left: -10px;
                   margin-right: -10px;
                 }
+                .markdown-editor {
+                  /* WebKit skips selection-gap painting on transformed containers.
+                     Keep native text selection without filling the page gutters. */
+                  transform: translate(0, 0);
+                }
                 [contenteditable="true"]:focus { outline: none; }
                 """;
     }

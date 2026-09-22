@@ -6,6 +6,8 @@ import javafx.animation.KeyFrame;
 import javafx.animation.Timeline;
 import javafx.application.Platform;
 import javafx.scene.Scene;
+import javafx.scene.image.WritableImage;
+import javafx.scene.paint.Color;
 import javafx.scene.robot.Robot;
 import javafx.scene.web.WebEngine;
 import javafx.scene.web.WebView;
@@ -22,6 +24,7 @@ import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BiConsumer;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -268,6 +271,78 @@ public class MarkdownEditorWebViewIT {
     }
 
     @Test
+    void keepsMultilineSelectionInsideSectionBackground() throws Exception {
+        verifyMultilineSelectionInsideSectionBackground(false);
+        verifyMultilineSelectionInsideSectionBackground(true);
+    }
+
+    private static void verifyMultilineSelectionInsideSectionBackground(boolean releaseMouse) throws Exception {
+        String markdown = "# 前期\n功能设计\nUI设计\n技术选型\n初始化工程 依赖下载";
+        List<EditorAction> actions = new ArrayList<>();
+        actions.add((robot, engine) -> engine.executeScript("""
+                (function () {
+                  const paragraphs = document.querySelectorAll('.body-copy');
+                  paragraphs[0].focus();
+                  paragraphs[0].dispatchEvent(new MouseEvent('mousedown', {button: 0, bubbles: true}));
+                  const range = document.createRange();
+                  range.setStart(paragraphs[0].firstChild, 0);
+                  range.setEnd(paragraphs[3].firstChild, paragraphs[3].textContent.length);
+                  const selection = window.getSelection();
+                  selection.removeAllRanges();
+                  selection.addRange(range);
+                })()
+                """));
+        if (releaseMouse) {
+            actions.add((robot, engine) -> engine.executeScript(
+                    "window.dispatchEvent(new MouseEvent('mouseup', {button: 0, bubbles: true}))"));
+        }
+        EditorState state = runScenario(markdown, actions, (webView, engine) -> {
+            JSObject bounds = (JSObject) engine.executeScript("""
+                    (function () {
+                      const paragraph = document.querySelectorAll('.body-copy')[1];
+                      const rect = paragraph.getBoundingClientRect();
+                      const range = document.createRange();
+                      range.selectNodeContents(paragraph);
+                      const text = range.getBoundingClientRect();
+                      return {left: rect.left, right: rect.right, y: text.top + text.height / 2,
+                              textLeft: text.left, textRight: text.right};
+                    })()
+                    """);
+            WritableImage image = webView.snapshot(null, null);
+            String snapshotPath = System.getProperty("jnote.selectionSnapshot");
+            if (snapshotPath != null) {
+                try {
+                    javax.imageio.ImageIO.write(javafx.embed.swing.SwingFXUtils.fromFXImage(image, null),
+                            "png", Path.of(snapshotPath).toFile());
+                } catch (java.io.IOException error) {
+                    throw new java.io.UncheckedIOException(error);
+                }
+            }
+            int left = ((Number) bounds.getMember("left")).intValue();
+            int right = ((Number) bounds.getMember("right")).intValue();
+            int y = ((Number) bounds.getMember("y")).intValue();
+            // Check painted pixels, not just Range rectangles: WebKit also paints gaps between blocks.
+            int selectedPixels = 0;
+            for (int x = ((Number) bounds.getMember("textLeft")).intValue();
+                 x < ((Number) bounds.getMember("textRight")).intValue(); x++) {
+                if (isSelectionBlue(image.getPixelReader().getColor(x, y))) selectedPixels++;
+            }
+            assertTrue(selectedPixels > 10, "The middle line must visibly remain selected");
+            assertFalse(isSelectionBlue(image.getPixelReader().getColor(left - 5, y)),
+                    "Selection spills into the left page gutter");
+            assertFalse(isSelectionBlue(image.getPixelReader().getColor(right + 5, y)),
+                    "Selection spills into the right page gutter");
+        });
+        assertTrue(state.selectionSpansBlocks(), state.toString());
+        assertEquals(releaseMouse, state.usesIsolatedEditingHosts(), state.toString());
+        assertEquals(markdown, state.markdown());
+    }
+
+    private static boolean isSelectionBlue(Color color) {
+        return color.getBlue() > 0.6 && color.getBlue() > color.getRed() + 0.25;
+    }
+
+    @Test
     void keepsListShortcutStableAfterMouseCaretPlacement() throws Exception {
         boolean[] selectionModeEnabled = {false};
         EditorState state = runScenario(List.of(
@@ -488,6 +563,11 @@ public class MarkdownEditorWebViewIT {
     }
 
     private static EditorState runScenario(String markdown, List<EditorAction> actions) throws Exception {
+        return runScenario(markdown, actions, (webView, engine) -> { });
+    }
+
+    private static EditorState runScenario(String markdown, List<EditorAction> actions,
+                                           BiConsumer<WebView, WebEngine> verifyView) throws Exception {
         CompletableFuture<EditorState> result = new CompletableFuture<>();
         Platform.runLater(() -> {
             Stage stage = new Stage();
@@ -561,6 +641,7 @@ public class MarkdownEditorWebViewIT {
                         Duration.millis(800 + actions.size() * 200L),
                         event -> {
                             try {
+                                verifyView.accept(webView, engine);
                                 result.complete(readState(engine, trace));
                             } catch (Throwable error) {
                                 result.completeExceptionally(error);
